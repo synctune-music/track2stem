@@ -8,6 +8,16 @@ on:
       - 'processor/**'
       - 'frontend/**'
       - '.github/workflows/native-plugin.yml'
+  # Pull requests can only read caches written on main, so main runs this once when the cached parts change.
+  push:
+    branches: [main]
+    paths:
+      - 'plugin/build-runtime.py'
+      - 'plugin/native-dependencies.json'
+      - 'plugin/patches/**'
+      - 'plugin/tests/check-studio-duo.py'
+      - 'plugin/tests/StudioDuoProbe.cmake'
+      - '.github/workflows/native-plugin.yml'
   workflow_dispatch:
 
 permissions:
@@ -22,6 +32,14 @@ jobs:
     name: Apple Silicon VST3 and AU
     runs-on: macos-26
     timeout-minutes: 60
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 1G
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+      CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,6 +66,27 @@ jobs:
             brew install ninja
           fi
           ninja --version
+
+      # Studio Duo is compiled from a pinned commit for the host checks below.
+      - name: Install the compiler cache
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install ccache
+
+      - name: Cache compilations
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/ccache
+          key: native-ccache-macos-26-${{ hashFiles('plugin/tests/check-studio-duo.py', 'plugin/tests/StudioDuoProbe.cmake') }}
+          restore-keys: native-ccache-macos-26-
+
+      # build-runtime.py checks every download against its pinned checksum and rebuilds the codecs
+      # when their pins, patches or build script changed.
+      - name: Cache the audio codecs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            plugin/build/codecs
+            plugin/build/downloads
+          key: native-codecs-macos-26-${{ hashFiles('plugin/build-runtime.py', 'plugin/native-dependencies.json', 'plugin/patches/**') }}
 
       - name: Build self-contained CPU runtime
         run: python plugin/build-runtime.py
@@ -100,6 +139,10 @@ jobs:
             --models "$RUNNER_TEMP/track2stem-models" \
             --fixture "$RUNNER_TEMP/native-fixture.wav" \
             --output "$RUNNER_TEMP/studio-duo-au"
+
+      - name: Report the compiler cache
+        if: always()
+        run: ccache --show-stats
 
       - name: Package and verify isolated installation
         run: |
