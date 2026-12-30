@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import axios from 'axios';
+import { postJson } from './http.js';
 
 const label = (stem) => (stem[0].toUpperCase() + stem.slice(1)).replaceAll('_', ' ');
 const defaults = (job) => Object.fromEntries(job.mix_stems.map((stem) => [stem, job.gains?.[stem] ?? 1]));
@@ -109,8 +109,7 @@ export default function StemMixer({ job, apiBase, onJobChange }) {
     setError('');
     setNotice('');
     try {
-      const response = await axios.post(`${apiBase}/jobs/${job.id}/mix`, { gains });
-      onJobChange(response.data);
+      onJobChange(await postJson(`${apiBase}/jobs/${job.id}/mix`, { gains }));
       setNotice('Mix exported. The stem downloads below now use these levels.');
     } catch (failure) {
       console.error('Mix export failed:', failure);

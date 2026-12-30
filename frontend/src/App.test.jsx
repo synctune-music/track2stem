@@ -1,15 +1,14 @@
 import React from 'react';
 import { act, cleanup, render, screen, fireEvent, within } from '@testing-library/react';
 import { vi } from 'vitest';
-import axios from 'axios';
 import App from './App.jsx';
+import { deleteJson, getJson, postJson, uploadForm } from './http.js';
 
-vi.mock('axios', () => ({
-  default: {
-    get: vi.fn(),
-    post: vi.fn(),
-    delete: vi.fn(),
-  },
+vi.mock('./http.js', () => ({
+  deleteJson: vi.fn(),
+  getJson: vi.fn(),
+  postJson: vi.fn(),
+  uploadForm: vi.fn(),
 }));
 
 vi.mock('./Spectrogram.jsx', () => ({
@@ -52,7 +51,7 @@ async function uploadFile() {
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Upload & Process' }));
   });
-  return axios.post.mock.calls[0][1];
+  return uploadForm.mock.calls[0][1];
 }
 
 describe('App', () => {
@@ -60,9 +59,10 @@ describe('App', () => {
     vi.clearAllMocks();
     savedState.clear();
     localStorageMock.setItem.mockImplementation((key, value) => savedState.set(key, String(value)));
-    axios.get.mockReset().mockResolvedValue({ data: [] });
-    axios.post.mockReset().mockResolvedValue({ data: makeJob() });
-    axios.delete.mockReset().mockResolvedValue({ data: { status: 'deleted' } });
+    getJson.mockReset().mockResolvedValue([]);
+    postJson.mockReset().mockResolvedValue(makeJob());
+    uploadForm.mockReset().mockResolvedValue(makeJob());
+    deleteJson.mockReset().mockResolvedValue({ status: 'deleted' });
   });
 
   afterEach(() => {
@@ -153,7 +153,7 @@ describe('App', () => {
     const file = chooseFile();
     fireEvent.click(screen.getByRole('radio', { name: format }));
     const formData = await uploadFile();
-    expect(axios.post).toHaveBeenCalledWith('/api/upload', expect.any(FormData), expect.any(Object));
+    expect(uploadForm).toHaveBeenCalledWith('/api/upload', expect.any(FormData), expect.any(Function));
     expect(formData.get('file').name).toBe(file.name);
     expect(formData.get('stem_mode')).toBe('all');
     expect(formData.get('isolate_stem')).toBe('vocals');
@@ -212,7 +212,7 @@ describe('App', () => {
 
   test('disables editable controls during upload and exposes actual upload progress', async () => {
     let finishUpload;
-    axios.post.mockImplementation(() => new Promise((resolve) => { finishUpload = resolve; }));
+    uploadForm.mockImplementation(() => new Promise((resolve) => { finishUpload = resolve; }));
     await renderApp();
     chooseFile();
     fireEvent.click(screen.getByRole('button', { name: 'Upload & Process' }));
@@ -220,11 +220,11 @@ describe('App', () => {
     expect(screen.getByLabelText('AI model')).toBeDisabled();
     expect(screen.getByRole('radio', { name: 'WAV' })).toBeDisabled();
     expect(screen.getByRole('progressbar', { name: 'Upload progress' })).toHaveAttribute('value', '0');
-    act(() => axios.post.mock.calls[0][2].onUploadProgress({ loaded: 25 }));
+    act(() => uploadForm.mock.calls[0][2]({ loaded: 25 }));
     expect(screen.getByRole('progressbar', { name: 'Upload progress' })).not.toHaveAttribute('value');
-    act(() => axios.post.mock.calls[0][2].onUploadProgress({ loaded: 25, total: 100 }));
+    act(() => uploadForm.mock.calls[0][2]({ loaded: 25, total: 100 }));
     expect(screen.getByRole('progressbar', { name: 'Upload progress' })).toHaveAttribute('value', '25');
-    await act(async () => finishUpload({ data: makeJob() }));
+    await act(async () => finishUpload(makeJob()));
     expect(screen.getByLabelText('Choose audio file')).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Upload & Process' })).toBeDisabled();
   });
@@ -234,7 +234,7 @@ describe('App', () => {
     [{ message: 'Synthetic network failure' }, /Synthetic network failure/i],
     [{ response: { data: { error: 'Synthetic server error' } } }, /Synthetic server error/i],
   ])('shows a useful upload failure without losing the selected file', async (failure, message) => {
-    axios.post.mockRejectedValue(failure);
+    uploadForm.mockRejectedValue(failure);
     await renderApp();
     chooseFile();
     await uploadFile();
@@ -249,17 +249,17 @@ describe('App', () => {
     savedState.set('track2stem_current_job', JSON.stringify(job));
     savedState.set('track2stem_start_time', String(Date.now() - 65000));
     savedState.set('track2stem_progress', JSON.stringify({ progress: 0, stage: 'Starting separation' }));
-    axios.get.mockImplementation((url) => Promise.resolve({
-      data: url === '/api/jobs' ? [] : url.includes('processing-status')
+    getJson.mockImplementation((url) => Promise.resolve(
+      url === '/api/jobs' ? [] : url.includes('processing-status')
         ? { progress: 43, stage: 'Separating audio' } : job,
-    }));
+    ));
     await renderApp();
     expect(screen.getByRole('progressbar', { name: 'Separation progress' })).toHaveAttribute('value', '0');
     expect(screen.getByRole('timer', { name: 'Elapsed processing time' })).toHaveTextContent('1m 5s');
     expect(screen.getByRole('timer')).toHaveAttribute('aria-live', 'off');
     await act(async () => vi.advanceTimersByTimeAsync(2000));
-    expect(axios.get).toHaveBeenCalledWith(`/api/jobs/${job.id}`);
-    expect(axios.get).toHaveBeenCalledWith(`/api/processing-status/${job.id}`);
+    expect(getJson).toHaveBeenCalledWith(`/api/jobs/${job.id}`);
+    expect(getJson).toHaveBeenCalledWith(`/api/processing-status/${job.id}`);
     expect(screen.getByRole('progressbar', { name: 'Separation progress' })).toHaveAttribute('value', '43');
     expect(savedState.get('track2stem_progress')).toContain('Separating audio');
   });
@@ -308,7 +308,7 @@ describe('App', () => {
       status: 'completed',
       output_files: { vocals: '/synthetic/vocals.wav' },
     }));
-    axios.get.mockResolvedValue({ data: jobs });
+    getJson.mockResolvedValue(jobs);
     await renderApp();
     const history = within(screen.getByRole('region', { name: 'Recent jobs' }));
     expect(history.queryByText('synthetic-0.wav')).not.toBeInTheDocument();
@@ -317,7 +317,7 @@ describe('App', () => {
     fireEvent.click(history.getByRole('button', { name: 'Remove synthetic-11.wav from history' }));
     expect(history.queryByText('synthetic-11.wav')).not.toBeInTheDocument();
     expect(savedState.get('track2stem_jobs')).not.toContain('"synthetic-11"');
-    expect(axios.delete).not.toHaveBeenCalled();
+    expect(deleteJson).not.toHaveBeenCalled();
     expect(history.getByRole('heading', { name: 'Recent jobs' })).toHaveFocus();
   });
 
@@ -328,13 +328,13 @@ describe('App', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: `Remove ${job.filename} from history` }));
     });
-    expect(axios.delete).toHaveBeenCalledWith(`/api/jobs/${job.id}`);
+    expect(deleteJson).toHaveBeenCalledWith(`/api/jobs/${job.id}`);
     expect(savedState.get('track2stem_jobs')).toBe('[]');
   });
 
   test('reports a history refresh failure while retaining saved metadata', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    axios.get.mockRejectedValue(new Error('Synthetic network failure'));
+    getJson.mockRejectedValue(new Error('Synthetic network failure'));
     savedState.set('track2stem_jobs', JSON.stringify([makeJob({ status: 'completed' })]));
     await renderApp();
     expect(screen.getByRole('alert')).toHaveTextContent(/Could not refresh recent jobs/i);
@@ -361,16 +361,14 @@ describe('App', () => {
     const job = makeJob({ status: 'processing' });
     savedState.set('track2stem_current_job', JSON.stringify(job));
     let failNext = true;
-    axios.get.mockImplementation((url) => {
-      if (url === '/api/jobs') return Promise.resolve({ data: [] });
+    getJson.mockImplementation((url) => {
+      if (url === '/api/jobs') return Promise.resolve([]);
       const progressRequest = url.includes('/processing-status/');
       if (failNext && progressRequest === (endpoint === 'progress')) {
         failNext = false;
         return Promise.reject(new Error('Synthetic connection failure'));
       }
-      return Promise.resolve({
-        data: progressRequest ? { progress: 12, stage: 'Separating audio' } : job,
-      });
+      return Promise.resolve(progressRequest ? { progress: 12, stage: 'Separating audio' } : job);
     });
     await renderApp();
     await act(async () => vi.advanceTimersByTimeAsync(2000));
@@ -401,7 +399,7 @@ describe('App', () => {
     savedState.set('track2stem_current_job', JSON.stringify(makeJob({ status: 'processing' })));
     await renderApp();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Cancel job' })));
-    expect(axios.delete).toHaveBeenCalledWith('/api/jobs/synthetic-job');
+    expect(deleteJson).toHaveBeenCalledWith('/api/jobs/synthetic-job');
     expect(screen.getByText('No stems yet')).toBeInTheDocument();
     expect(savedState.has('track2stem_current_job')).toBe(false);
   });
@@ -411,22 +409,22 @@ describe('App', () => {
     const job = makeJob({ status: 'processing' });
     savedState.set('track2stem_current_job', JSON.stringify(job));
     let finishStatus;
-    axios.get.mockImplementation((url) => {
-      if (url === '/api/jobs') return Promise.resolve({ data: [] });
-      if (url.includes('processing-status')) return Promise.resolve({ data: { progress: 10 } });
+    getJson.mockImplementation((url) => {
+      if (url === '/api/jobs') return Promise.resolve([]);
+      if (url.includes('processing-status')) return Promise.resolve({ progress: 10 });
       return new Promise((resolve) => { finishStatus = resolve; });
     });
     await renderApp();
     await act(async () => vi.advanceTimersByTimeAsync(2000));
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Cancel job' })));
-    await act(async () => finishStatus({ data: job }));
+    await act(async () => finishStatus(job));
     expect(screen.getByText('No stems yet')).toBeInTheDocument();
     expect(savedState.has('track2stem_current_job')).toBe(false);
   });
 
   test('retains the current job when cancellation fails so it can be retried', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    axios.delete.mockRejectedValue(new Error('Synthetic connection failure'));
+    deleteJson.mockRejectedValue(new Error('Synthetic connection failure'));
     savedState.set('track2stem_current_job', JSON.stringify(makeJob({ status: 'processing' })));
     await renderApp();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Cancel job' })));
@@ -440,7 +438,7 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'YouTube link' }));
     fireEvent.change(screen.getByLabelText('YouTube video URL'), { target: { value: 'https://youtu.be/abcdefghijk' } });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Import & Process' })));
-    expect(axios.post).toHaveBeenCalledWith('/api/import', expect.objectContaining({
+    expect(postJson).toHaveBeenCalledWith('/api/import', expect.objectContaining({
       url: 'https://youtu.be/abcdefghijk',
       settings: expect.objectContaining({ model: 'htdemucs_6s', output_format: 'mp3' }),
     }));
@@ -455,13 +453,13 @@ describe('App', () => {
       analysis: { bpm: 120, key: { name: 'D minor', confidence: .7 }, sections: [] },
     });
     savedState.set('track2stem_current_job', JSON.stringify(job));
-    axios.post.mockResolvedValue({ data: { ...job, gains: { bass: 1.75 } } });
+    postJson.mockResolvedValue({ ...job, gains: { bass: 1.75 } });
     await renderApp();
     const bass = screen.getByLabelText('Bass volume');
     expect(bass).toHaveValue('100');
     fireEvent.change(bass, { target: { value: '175' } });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Export mix' })));
-    expect(axios.post).toHaveBeenCalledWith('/api/jobs/synthetic-job/mix', {
+    expect(postJson).toHaveBeenCalledWith('/api/jobs/synthetic-job/mix', {
       gains: expect.objectContaining({ bass: 1.75, vocals: 1, drums: 1 }),
     });
     expect(screen.getByRole('link', { name: 'Drum MIDI' })).toHaveAttribute('href', '/api/artifacts/synthetic-job/drums_midi');

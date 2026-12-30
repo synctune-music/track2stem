@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import axios from 'axios';
 import './App.css';
 import Spectrogram from './Spectrogram.jsx';
 import StemMixer from './StemMixer.jsx';
+import { deleteJson, getJson, postJson, uploadForm } from './http.js';
 import PracticeResults from './PracticeResults.jsx';
 import { jobMetadata } from './job-metadata.js';
 
@@ -229,8 +229,7 @@ function App() {
   useEffect(() => {
     const doFetchJobs = async () => {
       try {
-        const response = await axios.get(`${API_BASE}/jobs`);
-        const serverJobs = response.data || [];
+        const serverJobs = await getJson(`${API_BASE}/jobs`) || [];
         
         // Merge server jobs with localStorage jobs (localStorage takes precedence for completed jobs)
         const savedJobsStr = localStorage.getItem(STORAGE_KEYS.JOBS);
@@ -309,9 +308,8 @@ function App() {
   // Fetch job status and progress polling
   const fetchJobStatus = useCallback(async (jobId) => {
     try {
-      const response = await axios.get(`${API_BASE}/jobs/${jobId}`);
+      const updatedJob = await getJson(`${API_BASE}/jobs/${jobId}`);
       if (activeJobRef.current !== jobId) return;
-      const updatedJob = response.data;
       setCurrentJob(updatedJob);
       setStatusWarning('');
       
@@ -340,13 +338,13 @@ function App() {
 
   const fetchProcessingProgress = useCallback(async (jobId) => {
     try {
-      const response = await axios.get(`${API_BASE}/processing-status/${jobId}`);
+      const progress = await getJson(`${API_BASE}/processing-status/${jobId}`);
       if (activeJobRef.current !== jobId) return;
-      if (response.data) {
-        setProcessingProgress(response.data);
+      if (progress) {
+        setProcessingProgress(progress);
         setProgressWarning('');
         // Persist progress to localStorage
-        localStorage.setItem(STORAGE_KEYS.PROCESSING_PROGRESS, JSON.stringify(response.data));
+        localStorage.setItem(STORAGE_KEYS.PROCESSING_PROGRESS, JSON.stringify(progress));
       }
     } catch (err) {
       if (activeJobRef.current !== jobId) return;
@@ -451,25 +449,17 @@ function App() {
     localStorage.setItem(STORAGE_KEYS.PROCESSING_PROGRESS, JSON.stringify({ progress: 0, stage: 'Starting...' }));
 
     try {
-      const response = sourceType === 'youtube'
-        ? await axios.post(`${API_BASE}/import`, {
+      const createdJob = sourceType === 'youtube'
+        ? await postJson(`${API_BASE}/import`, {
           url: youtubeUrl.trim(),
           settings: Object.fromEntries([...formData.entries()].filter(([name]) => name !== 'file')),
         })
-        : await axios.post(`${API_BASE}/upload`, formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
-        onUploadProgress: (progressEvent) => {
-          const percentCompleted = progressEvent.total
-            ? Math.round((progressEvent.loaded * 100) / progressEvent.total)
-            : null;
-          setUploadProgress(percentCompleted);
-        },
+        : await uploadForm(`${API_BASE}/upload`, formData, ({ loaded, total }) => {
+          setUploadProgress(total ? Math.round((loaded * 100) / total) : null);
         });
       
-      setCurrentJob(response.data);
-      activeJobRef.current = response.data.id;
+      setCurrentJob(createdJob);
+      activeJobRef.current = createdJob.id;
       setFile(null);
       // Reset file input
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -505,7 +495,7 @@ function App() {
     // If job is in progress, try to cancel it on the server
     if (jobToDelete && (jobToDelete.status === 'pending' || jobToDelete.status === 'processing')) {
       try {
-        await axios.delete(`${API_BASE}/jobs/${jobId}`);
+        await deleteJson(`${API_BASE}/jobs/${jobId}`);
       } catch (err) {
         console.warn('Could not cancel job on server:', err);
         if (requireCancellation) {
