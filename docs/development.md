@@ -4,7 +4,7 @@
 
 ## Toolchains
 
-Containers and [CI](../.github/workflows/ci.yml) use Node.js 26.12.1, Go 1.27.3, and Python 3.14.9. Match those versions for native development. The processor also needs FFmpeg and libsndfile, installed in its Dockerfile.
+Containers and [CI](../.github/workflows/ci.yml) use Node.js 26.12.1, Go 1.27.5, and Python 3.14.9. Match those versions for native development. The processor also needs FFmpeg and libsndfile, installed in its Dockerfile.
 
 The frontend already uses stable React and React DOM 19.3.1. Processor interpreter changes must satisfy the [Python upgrade gate](#python-upgrade-gate); a new stable Python release alone is not sufficient.
 
